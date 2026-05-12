@@ -1,0 +1,42 @@
+body {
+  margin: 0;
+  padding: 24px;
+  background: #1a1a1a;
+  color: #ddd;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+h1 { margin: 0 0 8px; font-size: 18px; }
+p  { margin: 0 0 16px; font-size: 13px; opacity: .7; }
+
+.controls {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+button {
+  background: #2a2a2a;
+  color: #ddd;
+  border: 1px solid #444;
+  padding: 6px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+button:hover { background: #3a3a3a; }
+
+#info {
+  font-size: 12px;
+  line-height: 1.6;
+  margin-bottom: 12px;
+  padding: 8px 12px;
+  background: #111;
+  border: 1px solid #333;
+  width: max-content;
+}
+
+canvas {
+  display: block;
+  border: 2px solid #333;
+}
