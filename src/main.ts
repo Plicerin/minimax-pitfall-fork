@@ -173,6 +173,58 @@ function drawDigits(s: string, x: number, y: number): void {
   }
 }
 
+// Render the bog/water/tar/quicksand cells for this scene at this frame.
+// The PF2 ground pattern (8 bytes) is rendered in two stripes (asm:2488-2533,
+// kernel renders in stripes 5+6):
+//   Stripe 5 (top half, y=96..102):    pattern bytes 6..0 (REVERSED)
+//   Stripe 6 (bottom half, y=103..110): pattern bytes 0..7 (FORWARD)
+// This mirrors the pattern around the stripe boundary, producing a vertical
+// lens for Pit and a symmetric rectangle for OneHole/ThreeHoles.
+// PF2 is LSB-first on the left half (bit 0 = x=48..51, bit 7 = x=76..79) and
+// reflected on the right half (bit 7 = x=80..83, bit 0 = x=108..111). A bit
+// OFF in the pattern → bog pixel at that PF cell.
+// Croco scenes draw a continuous strip instead — crocs render on top of it.
+function drawBog(
+  ctx: CanvasRenderingContext2D,
+  scene: { sceneType: number; hasCrocodiles: boolean },
+  frameCnt: number,
+): void {
+  ctx.fillStyle = tiaToRGB(bogColor(scene.sceneType));
+  if (scene.hasCrocodiles) {
+    ctx.fillRect(48, 99, 64, 8);
+    return;
+  }
+  let pattern: Uint8Array;
+  if (scene.sceneType === 0) pattern = OneHole;
+  else if (scene.sceneType === 1) pattern = ThreeHoles;
+  else pattern = Pit;
+
+  const shrink = hasShrinkingBog(scene.sceneType) ? bogShrink(frameCnt) : 0;
+  const clipLo = 48 + shrink;
+  const clipHi = 112 - shrink;
+
+  const drawBogRow = (y: number, byte: number): void => {
+    for (let b = 0; b < 8; b++) {
+      if (((byte >> b) & 1) !== 0) continue;
+      const xL = 48 + b * 4;
+      if (xL + 4 > clipLo && xL < clipHi) {
+        const x0 = Math.max(xL, clipLo);
+        const x1 = Math.min(xL + 4, clipHi);
+        if (x1 > x0) ctx.fillRect(x0, y, x1 - x0, 1);
+      }
+      const xR = 108 - b * 4;
+      if (xR + 4 > clipLo && xR < clipHi) {
+        const x0 = Math.max(xR, clipLo);
+        const x1 = Math.min(xR + 4, clipHi);
+        if (x1 > x0) ctx.fillRect(x0, y, x1 - x0, 1);
+      }
+    }
+  };
+
+  for (let i = 6; i >= 0; i--) drawBogRow(96 + (6 - i), pattern[i]);
+  for (let i = 0; i < 8; i++) drawBogRow(103 + i, pattern[i]);
+}
+
 function render(s: GameState): void {
   const { scene } = s;
 
@@ -200,8 +252,6 @@ function render(s: GameState): void {
   // y range at y=100..105 — they're all on the same "horizontal line."
   const GROUND_TOP = 96;
   const GROUND_BOTTOM = 110;
-  const HOLE_TOP = 100;
-  const HOLE_BOTTOM = 107;   // HOLE_TOP + 7 — matches the 8-row PF2 pattern
 
   // Tree trunks — 4 trunks across the screen extending from below the
   // canopy down to the top of the ground band. Drawn FIRST so Harry & other
@@ -304,66 +354,12 @@ function render(s: GameState): void {
   ctx.fillStyle = tiaToRGB(ColorTab[7]);
   ctx.fillRect(0, GROUND_TOP, SCREENWIDTH, GROUND_BOTTOM - GROUND_TOP + 1);
 
-  // Holes / pits / bogs — the PF2 ground pattern (8 bytes) is rendered in two
-  // stripes (asm:2488-2533, kernel renders in stripes 5+6):
-  //   Stripe 5 (top half, y=96..102):  pattern bytes 6..0 (REVERSED)
-  //   Stripe 6 (bottom half, y=103..110): pattern bytes 0..7 (FORWARD)
-  // This mirrors the pattern around the stripe boundary, producing a vertical
-  // lens for Pit and a symmetric rectangle for OneHole/ThreeHoles.
-  //
-  // PF2 is LSB-first on the left half (bit 0 = x=48..51, bit 7 = x=76..79)
-  // and reflected on the right half (bit 7 = x=80..83, bit 0 = x=108..111).
-  // A bit OFF in the pattern → bog pixel at that PF cell.
-  //
-  // For croco scenes the asm draws all croco-mouth ranges as a single blue
-  // strip; we keep that as a rectangle since the crocs render on top.
-  ctx.fillStyle = tiaToRGB(bogColor(scene.sceneType));
-  if (scene.hasCrocodiles) {
-    // Center croco strip on the lens center (y=102.5).
-    const stripTop = 99;
-    const stripH = 8;
-    ctx.fillRect(48, stripTop, 64, stripH);
-  } else {
-    let pattern: Uint8Array;
-    if (scene.sceneType === 0) pattern = OneHole;
-    else if (scene.sceneType === 1) pattern = ThreeHoles;
-    else pattern = Pit;
-
-    // Shrinking-bog scenes (5/6/7) contract horizontally by `shrink` pixels
-    // each side; model that here as a clip on the bog x range.
-    const shrink = hasShrinkingBog(scene.sceneType) ? bogShrink(s.frameCnt) : 0;
-    const clipLo = 48 + shrink;
-    const clipHi = 112 - shrink; // exclusive
-
-    const drawBogRow = (y: number, byte: number): void => {
-      for (let b = 0; b < 8; b++) {
-        if (((byte >> b) & 1) !== 0) continue;     // ground, not bog
-        // Left half: bit b → x = 48 + b*4
-        const xL = 48 + b * 4;
-        if (xL + 4 > clipLo && xL < clipHi) {
-          const x0 = Math.max(xL, clipLo);
-          const x1 = Math.min(xL + 4, clipHi);
-          if (x1 > x0) ctx.fillRect(x0, y, x1 - x0, 1);
-        }
-        // Right half (reflected): bit b → x = 80 + (7-b)*4 = 108 - b*4
-        const xR = 108 - b * 4;
-        if (xR + 4 > clipLo && xR < clipHi) {
-          const x0 = Math.max(xR, clipLo);
-          const x1 = Math.min(xR + 4, clipHi);
-          if (x1 > x0) ctx.fillRect(x0, y, x1 - x0, 1);
-        }
-      }
-    };
-
-    // Stripe 5: y=96..102 (7 lines), pattern indices 6..0 (reversed)
-    for (let i = 6; i >= 0; i--) {
-      drawBogRow(96 + (6 - i), pattern[i]);
-    }
-    // Stripe 6: y=103..110 (8 lines), pattern indices 0..7 (forward)
-    for (let i = 0; i < 8; i++) {
-      drawBogRow(103 + i, pattern[i]);
-    }
-  }
+  // Holes / pits / bogs — see drawBog() for the PF2-pattern details. We
+  // render the bog ABOVE Harry too when he's sinking (yPosHarry past
+  // JUNGLE_GROUND in a no-ladder scene), so the water/tar visibly covers
+  // him as he goes under — same effect as the asm's CTRLPF playfield
+  // priority during a no-ladder fall.
+  drawBog(ctx, scene, s.frameCnt);
 
   // Underground: wall (8 px wide GRP1 sprite, pitfall.asm:1189) +
   // ladder rungs (4 px wide BALL via ENABL, pitfall.asm:1198).
@@ -470,6 +466,14 @@ function render(s: GameState): void {
     undefined,
     s.reflectHarry,
   );
+
+  // Sinking effect — when Harry is falling into a bog/water/quicksand
+  // (no-ladder scene with yPos past the surface), redraw the bog ON TOP of
+  // him so the surface visually covers his submerged body. This matches the
+  // asm's CTRLPF playfield-priority behavior in those scenes.
+  if (s.yPosHarry > JUNGLE_GROUND && !scene.hasLadder) {
+    drawBog(ctx, scene, s.frameCnt);
+  }
 
   // Treasure tally — 4 mini icons at the top-right of the HUD, one per
   // treasure type. Each shows the COUNT of that type Harry has collected
