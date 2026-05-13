@@ -77,9 +77,16 @@ const CROCO_SCENE = 4;
 export function decodeScene(random: number): Scene {
   const r = random & 0xff;
 
-  const objectType = r & 0b111;          // bits 0..2
+  const rawObject = r & 0b111;           // bits 0..2
   const sceneType = (r >> 3) & 0b111;    // bits 3..5
   const treePat = (r >> 6) & 0b11;       // bits 6..7
+
+  // pitfall.asm:2063-2074 (ProcessObjects): in TREASURE scenes the raw
+  // 3-bit objectType is remapped to one of the four treasure ids (8..11):
+  //   `objectType = (raw & 3) | 8`
+  // Without this remap, treasures never spawn anywhere on the map.
+  const objectType =
+    sceneType === SceneId.TREASURE ? (rawObject & 0b11) | 0b1000 : rawObject;
 
   const hasLadder = sceneType <= SceneId.HOLE3;
   const bit7Set = (r & 0x80) !== 0;
